@@ -1,0 +1,7 @@
+{
+  "tex": { "facade": "tex/facade.jpg", "concrete": "tex/concrete.jpg", "container": "tex/container.jpg", "metal": "tex/metal.jpg", "crate": "tex/crate.jpg", "panel": "tex/panel.jpg" },
+  "sfx": {
+    "rifle": ["sfx/rifle1.wav"], "smg": ["sfx/smg1.wav"], "sniper": ["sfx/sniper1.wav"], "shotgun": ["sfx/shotgun1.wav"], "pistol": ["sfx/pistol1.wav"],
+    "magOut": ["sfx/magOut1.wav", "sfx/magOut2.wav"], "magIn": ["sfx/magIn1.wav", "sfx/magIn2.wav"], "bolt": ["sfx/bolt1.wav", "sfx/bolt2.wav"], "pump": ["sfx/pump1.wav"]
+  }
+}

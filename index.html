@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Neon Strike</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%230a0914'/><path d='M7 25V7l18 18V7' fill='none' stroke='%2318e0ff' stroke-width='4'/></svg>" />
+<link rel="stylesheet" href="/src/client/style.css" />
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud" hidden>
+  <div id="vignette"></div><div id="scope" hidden><i></i><b></b></div>
+  <div id="names"></div>
+  <div id="cross"><i></i><i></i><i></i><i></i><b></b></div><div id="marker"></div><div id="dirs"></div>
+  <div id="top"><span class="a" id="s0">0</span><div><strong id="clock">5:00</strong><small>MATA-MATA 5x5</small></div><span class="b" id="s1">0</span></div>
+  <canvas id="radar" width="216" height="162"></canvas>
+  <div id="speed" hidden><strong id="speedv"></strong><small>m/s</small><i><b id="speedb"></b></i></div>
+  <div id="feed"></div><div id="note"></div>
+  <div id="hp"><small>VIDA</small><strong>100</strong><div><i></i></div></div>
+  <div id="ammo"><small id="gun"></small><div><strong id="mag"></strong><span id="res"></span></div><ol id="slots"><li>1 PRINCIPAL</li><li>2 PISTOLA</li><li>3 FACA</li></ol></div>
+  <div id="death" hidden><p id="killer"></p><h2>RENASCENDO EM <em id="count">3</em></h2><div class="cards" id="dcards"></div><small>Teclas 1 a 4 ou roda do mouse para escolher a próxima classe</small></div>
+  <table id="board" hidden></table>
+</div>
+<main id="menu">
+  <section>
+    <h1>NEON<span>STRIKE</span></h1><p id="sub">SETOR 9 · MATA-MATA 5x5 · 5 MINUTOS</p>
+    <div id="result" hidden></div>
+    <div class="cards" id="mcards"></div>
+    <div id="row"><button id="play" disabled>CARREGANDO 0%</button><button id="quit" hidden>ENCERRAR PARTIDA</button></div>
+    <div id="opts">
+      <label>Sensibilidade <input id="sens" type="range" min="0.2" max="3" step="0.05" /><output></output></label>
+      <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05" /><output></output></label>
+      <label>Mira da sniper <button id="aimmode" type="button" aria-pressed="false">Segurar</button></label>
+      <label>Pular na roda do mouse <button id="wheeljump" type="button" aria-pressed="false">Não</button></label>
+      <label>Medidor de velocidade <button id="speedo" type="button" aria-pressed="false">Não</button></label>
+      <label>Gráficos <select id="gfx"><option value="0">Leve</option><option value="1">Equilibrado</option><option value="2">Alto</option></select></label>
+    </div>
+    <dl id="keys"><div><dt>W A S D</dt><dd>mover</dd></div><div><dt>Mouse</dt><dd>atirar / mirar</dd></div><div><dt>Espaço</dt><dd>pular (um aperto por pulo)</dd></div><div><dt>C</dt><dd>agachar</dd></div><div><dt>Shift</dt><dd>andar em silêncio</dd></div><div><dt>R</dt><dd>recarregar</dd></div><div><dt>1 2 3 / Q</dt><dd>trocar arma</dd></div><div><dt>F</dt><dd>girar a karambit</dd></div><div><dt>Tab</dt><dd>placar</dd></div><div><dt>Esc</dt><dd>pausar</dd></div></dl>
+  </section>
+</main>
+<script type="module" src="/src/client/main.ts"></script>
+</body>
+</html>
