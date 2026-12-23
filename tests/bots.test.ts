@@ -59,14 +59,18 @@ describe('temperamento', () => {
     for (let i = 0; i < 6; i++) { a.alive = false; bot.think(TICK); a.alive = true; bot.think(TICK); seen.add(bot.temper); }
     expect(seen.size).toBeGreaterThan(3);
   });
-  it('na partida, sniper fica mais atrás e se move menos que a escopeta', () => {
+  // Compara bots com o mesmo tempo de vida: quem avança morre antes e volta à base, o que esconderia a diferença
+  it('na partida, sniper fica bem mais atrás e para mais para vigiar que a escopeta', () => {
     const sum = { sniper: [0, 0, 0], shotgun: [0, 0, 0] };
-    for (const seed of [1, 2]) {
-      const m = new Match('assault', seed, true); let n = 0;
-      while (!m.world.over) { m.tick(null); if (n++ % 30 === 0) for (const p of m.world.players) if (p.alive && (p.cls === 'sniper' || p.cls === 'shotgun')) { const s = sum[p.cls]; s[0]++; s[1] += p.pos.x * (p.team === 0 ? 1 : -1); s[2] += Math.hypot(p.vel.x, p.vel.z); } }
+    for (const seed of [1, 2, 3, 4]) {
+      const m = new Match('assault', seed, true), w = m.world, born = w.players.map(() => 0); let n = 0;
+      while (!w.over) {
+        for (const e of m.tick(null)) if (e.type === 'spawn') born[e.id] = w.time;
+        if (n++ % 15 === 0) for (const p of w.players) { const age = w.time - born[p.id]; if (p.alive && age > 10 && age < 20 && (p.cls === 'sniper' || p.cls === 'shotgun')) { const s = sum[p.cls]; s[0]++; s[1] += p.pos.x * (p.team === 0 ? 1 : -1); s[2] += +m.bots[p.id].holding; } }
+      }
     }
-    const [a, b] = [sum.sniper, sum.shotgun].map(([n, x, v]) => [x / n, v / n]);
-    expect(b[0] - a[0]).toBeGreaterThan(6); expect(a[1]).toBeLessThan(b[1] * 0.7);
+    const [sniper, shotgun] = [sum.sniper, sum.shotgun].map(([n, x, h]) => ({ x: x / n, held: h / n }));
+    expect(shotgun.x - sniper.x).toBeGreaterThan(6); expect(sniper.held).toBeGreaterThan(shotgun.held * 1.5);
   }, 60000);
 });
 
