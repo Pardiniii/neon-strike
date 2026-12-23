@@ -9,6 +9,7 @@ Feito com TypeScript e [Three.js](https://threejs.org). Não precisa de conta, s
 - **Renascimento rápido:** você volta em 3 segundos e pode trocar de classe enquanto espera.
 - **Três dificuldades:** Fácil, Médio e Difícil mudam a reação e a mira dos inimigos. Seus aliados jogam sempre no Médio.
 - **Bots com jeito próprio:** a cada vida um bot pode sair mais cauteloso ou mais agressivo. A arma influencia, mas não manda. Aliados também se avisam quando veem um inimigo.
+- **Bots que ouvem e se protegem:** correr por perto denuncia você; andar com `Shift` ou agachado, não. No tiroteio eles saem da vista, recarregam protegidos e voltam a espiar.
 - **Tiro com recuo e precisão:** atirar parado é mais preciso que correndo ou pulando, e tiro na cabeça causa mais dano.
 - **Paredes atravessáveis:** depende da arma, do material e da espessura.
 - **Recargas completas em primeira pessoa:** a mão troca o pente, puxa o ferrolho e, na escopeta, coloca um cartucho por vez.
