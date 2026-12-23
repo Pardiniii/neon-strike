@@ -7,6 +7,8 @@ Feito com TypeScript e [Three.js](https://threejs.org). Não precisa de conta, s
 ## O jogo
 
 - **Renascimento rápido:** você volta em 3 segundos e pode trocar de classe enquanto espera.
+- **Três dificuldades:** Fácil, Médio e Difícil mudam a reação e a mira dos inimigos. Seus aliados jogam sempre no Médio.
+- **Bots com jeito próprio:** a cada vida um bot pode sair mais cauteloso ou mais agressivo. A arma influencia, mas não manda. Aliados também se avisam quando veem um inimigo.
 - **Tiro com recuo e precisão:** atirar parado é mais preciso que correndo ou pulando, e tiro na cabeça causa mais dano.
 - **Paredes atravessáveis:** depende da arma, do material e da espessura.
 - **Recargas completas em primeira pessoa:** a mão troca o pente, puxa o ferrolho e, na escopeta, coloca um cartucho por vez.
@@ -56,7 +58,7 @@ npm install
 npm run dev
 ```
 
-Abra no navegador o endereço que aparecer no terminal, normalmente **http://localhost:5173**. Escolha uma classe e clique em **JOGAR**. Para encerrar o servidor, volte ao terminal e aperte `Ctrl + C`.
+Abra no navegador o endereço que aparecer no terminal, normalmente **http://localhost:5173**. Escolha uma classe e a dificuldade e clique em **JOGAR**. Para encerrar o servidor, volte ao terminal e aperte `Ctrl + C`.
 
 ### Problemas comuns
 
@@ -101,7 +103,7 @@ Ligue o medidor de velocidade no menu para treinar.
 | `npm run build` | Gera a versão final na pasta `dist` |
 | `npm run preview` | Abre a versão final gerada |
 
-- `src/sim`: regras do jogo, sem depender do navegador. Armas em `weapons.ts`, mapa em `map.ts`, bots em `bots.ts` (dificuldade em `BOT_SKILL`), bunny hop em `bhop.ts` e perfuração de paredes em `materials.ts`.
+- `src/sim`: regras do jogo, sem depender do navegador. Armas em `weapons.ts`, mapa em `map.ts`, bots em `bots.ts` (dificuldade em `BOT_SKILLS`), temperamento em `temper.ts`, aviso entre aliados em `radio.ts`, bunny hop em `bhop.ts` e perfuração de paredes em `materials.ts`.
 - `src/client`: visual, som, menu e controles. Os braços ficam em `arms.ts`, os modelos das armas em `guns.ts` e as animações de recarga em `viewanim.ts`.
 - `public/assets`: sons e texturas opcionais, listados em `manifest.json`. Sem eles, o jogo usa versões geradas por código.
 - `tests`: testes automáticos. `grips.test.ts` confere se as mãos seguram as armas sem atravessá-las.

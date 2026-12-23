@@ -25,7 +25,7 @@ O motor de física (Rapier) foi dispensado: o mapa é só de caixas alinhadas.
 - `src/sim`: regras, armas, física, mapa, navegação e bots. Bots e humanos enviam o mesmo `Command`.
 - `src/client`: desenho, som, HUD e entrada.
 - Regras do modo ficam em `src/sim/mode.ts`, para receber o modo bomba depois.
-- Números dos bots ficam em `BOT_SKILL` (`src/sim/bots.ts`).
+- Números dos bots ficam em `BOT_SKILLS`, um conjunto por dificuldade (`src/sim/bots.ts`).
 
 ## Escolhas do construtor
 Sem fogo amigo; 1,5 s de proteção ao renascer (cai ao atirar); cada abate devolve um pente de reserva;
