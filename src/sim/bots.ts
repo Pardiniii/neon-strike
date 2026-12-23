@@ -27,7 +27,13 @@ export const BOT_SKILLS: Record<Difficulty, BotSkill> = {
   hard: { ...NORMAL, reaction: 0.25, reactionVar: 0.08, hearing: 38, notice: 0.18, aimStart: 0.042, aimBest: 0.011, aimSettle: 0.85, moveError: 0.0025, headshot: 0.27, turnSpeed: 8, burstPause: [0.16, 0.36], retreatChance: 0.75 },
 };
 
+/** Por quanto tempo, depois de perder o alvo de vista, o bot ainda se considera em tiroteio com ele. */
+const FIGHT_MEMORY = 2.5;
+
 export class Bot {
+  /** Inimigo que acabou de ver e ainda não avisou ao time (lido por Radio). */
+  spotted: Player | null = null;
+  private foe: Player | null = null; private fightT = -99; private glanceYaw = 0; private glanceUntil = -1;
   private yaw = 0; private pitch = 0;
   private path: V3[] = []; private pathI = 0; private goal: V3 | null = null; private urgent = false;
   private target: Player | null = null; private visible = false;
@@ -46,6 +52,17 @@ export class Bot {
 
   private rnd = (a: number, b: number) => a + (b - a) * this.w.rng();
 
+  /** Vendo o alvo, ou perdeu ele de vista há pouco e ele segue vivo: nada de longe tira o bot daqui. */
+  get engaged() { return this.visible || (!!this.foe?.alive && this.w.time - this.fightT < FIGHT_MEMORY); }
+
+  /** Aviso de um aliado. `go`: pode ir até lá; senão só olha. Devolve se deu atenção. */
+  told(pos: V3, go: boolean): boolean {
+    if (!this.me.alive || this.engaged || this.w.time < this.retreatUntil) return false;
+    if (go) this.alert(pos, 2);
+    else { this.glanceYaw = Math.atan2(-(pos.x - this.me.pos.x), -(pos.z - this.me.pos.z)); this.glanceUntil = this.w.time + 1.5; }
+    return true;
+  }
+
   /** Sons e danos percebidos, a partir dos eventos do passo anterior. */
   hear(events: GameEvent[]) {
     const me = this.me;
@@ -54,7 +71,7 @@ export class Bot {
       if (e.type === 'hit' && e.to === me.id && !this.visible) this.alert(this.w.players[e.by].pos, 2);
       else if (e.type === 'shot' && e.weapon !== 'knife') {
         const p = this.w.players[e.id];
-        if (p.team !== me.team && !this.visible && dist(p.pos, me.pos) < this.skill.hearing && this.w.rng() < this.skill.notice) this.alert(p.pos, 5);
+        if (p.team !== me.team && !this.engaged && dist(p.pos, me.pos) < this.skill.hearing && this.w.rng() < this.skill.notice) this.alert(p.pos, 5);
       }
     }
   }
@@ -83,9 +100,9 @@ export class Bot {
       if (best !== this.target || (!this.visible && w.time - this.lastSeenT > 1)) {
         this.seenAt = w.time;
         this.readyAt = w.time + this.skill.reaction + this.rnd(-1, 1) * this.skill.reactionVar + bs * 0.003;
-        this.aimHead = w.rng() < this.skill.headshot; this.errT = 0; this.burst = 0;
+        this.aimHead = w.rng() < this.skill.headshot; this.errT = 0; this.burst = 0; this.spotted = best;
       }
-      this.target = best; this.visible = true; this.lastSeen = { ...best.pos }; this.lastSeenT = w.time;
+      this.target = this.foe = best; this.fightT = w.time; this.visible = true; this.lastSeen = { ...best.pos }; this.lastSeenT = w.time;
     } else {
       this.visible = false;
       if (this.target && (!this.target.alive || w.time - this.lastSeenT > 1)) { if (!this.target.alive) this.lastSeen = null; this.target = null; }
@@ -150,7 +167,7 @@ export class Bot {
       return c;
     }
     if (!this.wasAlive) {
-      this.wasAlive = true; this.yaw = me.yaw; this.pitch = 0; this.target = null; this.visible = false; this.lastSeen = null; this.goal = null; this.retreatUntil = -1; this.stuckT = 0; this.holdUntil = -1; this.slow = false; this.temper = rollTemper(me.cls, w.rng);
+      this.wasAlive = true; this.yaw = me.yaw; this.pitch = 0; this.target = null; this.visible = false; this.lastSeen = null; this.goal = null; this.retreatUntil = -1; this.stuckT = 0; this.holdUntil = this.glanceUntil = -1; this.foe = this.spotted = null; this.slow = false; this.temper = rollTemper(me.cls, w.rng);
       this.lastHp = me.hp;
     }
     if ((this.senseT -= dt) <= 0) { this.senseT = 0.1; this.sense(); }
@@ -260,6 +277,7 @@ export class Bot {
       }
     }
 
+    if (!fighting && now < this.glanceUntil) { wantYaw = this.glanceYaw; turn = 5.5; }
     const dy = angDiff(wantYaw, this.yaw), dp = wantPitch - this.pitch, k = 1 - Math.exp(-14 * dt);
     this.yaw = angDiff(this.yaw + clamp(dy * k, -turn * dt, turn * dt), 0);
     this.pitch = clamp(this.pitch + clamp(dp * k, -turn * dt, turn * dt), -1.4, 1.4);

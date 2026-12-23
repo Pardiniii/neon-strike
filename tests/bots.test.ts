@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { Bot, BOT_SKILLS, type Difficulty } from '../src/sim/bots';
 import { Match, TICK } from '../src/sim/match';
-import { makeRng } from '../src/sim/math';
+import { angDiff, makeRng } from '../src/sim/math';
+import { TeamDeathmatch } from '../src/sim/mode';
+import { CALL_DELAY, CALL_MOVERS, Radio } from '../src/sim/radio';
 import { rollTemper } from '../src/sim/temper';
 import type { ClassId } from '../src/sim/weapons';
+import { World } from '../src/sim/world';
 import { duel } from './helpers';
 
 const LEVELS: Difficulty[] = ['easy', 'normal', 'hard'];
@@ -63,4 +66,63 @@ describe('temperamento', () => {
     const [a, b] = [sum.sniper, sum.shotgun].map(([n, x, v]) => [x / n, v / n]);
     expect(b[0] - a[0]).toBeGreaterThan(6); expect(a[1]).toBeLessThan(b[1] * 0.7);
   }, 60000);
+});
+
+describe('aviso entre aliados', () => {
+  /** Bot `a` com o inimigo `b` a 10 m; `far` é um segundo inimigo do outro lado do mapa. */
+  const scene = () => {
+    const { w, a, b } = duel(), far = w.addPlayer('far', 1, false, 'assault'); far.pos = { x: 30, y: 0, z: 20 }; a.hp = b.hp = 1e6; a.yaw = 0;
+    const bot = new Bot(w, a), step = (secs: number) => { let shots = 0; for (let i = 0; i < secs * 60; i++) { a.mag[0] = 30; w.step(TICK, new Map([[a.id, bot.think(TICK)]])); for (const e of w.events) if (e.type === 'shot' && e.id === a.id) shots++; bot.hear(w.events); w.events = []; } return shots; };
+    const facing = (p: { x: number; z: number }) => Math.abs(angDiff(Math.atan2(-(p.x - a.pos.x), -(p.z - a.pos.z)), a.yaw));
+    return { w, a, b, far, bot, step, facing };
+  };
+  /** Fora do alcance da visão e atrás de prédios. */
+  const wall = { x: 36, y: 0, z: -25 };
+
+  it('no meio do tiroteio o aviso é ignorado: segue no mesmo alvo e atirando', () => {
+    const { far, b, bot, step, facing } = scene(); step(1.5);
+    let shots = 0;
+    for (let i = 0; i < 6; i++) { expect(bot.told(far.pos, true)).toBe(false); shots += step(0.5); expect(facing(b.pos)).toBeLessThan(0.3); }
+    expect(shots).toBeGreaterThan(8);
+  });
+  it('se o inimigo se esconde por um instante, nem aviso nem tiro distante o distraem', () => {
+    const { b, far, bot, step, facing } = scene(); step(1.5);
+    const spot = { ...b.pos }; b.pos = { ...wall }; step(0.5);
+    expect(bot.told(far.pos, true)).toBe(false);
+    far.pos = { x: -30, y: 0, z: 5 };
+    for (let i = 0; i < 40; i++) bot.hear([{ type: 'shot', id: far.id, weapon: 'rifle', from: far.pos, hits: [] }]);
+    step(0.8); expect(facing(spot)).toBeLessThan(0.5);
+  });
+  it('quem está livre aceita, e olha para o lado avisado', () => {
+    const { b, far, bot, step, facing } = scene(); b.pos = { ...wall }; step(0.5);
+    expect(bot.told(far.pos, false)).toBe(true); step(0.9); expect(facing(far.pos)).toBeLessThan(0.4);
+  });
+  it('depois de matar o alvo volta a ouvir avisos', () => {
+    const { b, far, bot, step } = scene(); step(1.5); b.alive = false; b.respawnT = 99; step(0.3);
+    expect(bot.told(far.pos, true)).toBe(true);
+  });
+
+  const team = (n: number) => {
+    const w = new World(TeamDeathmatch, 5), foe = w.addPlayer('foe', 1, false, 'assault');
+    const bots = Array.from({ length: n }, (_, i) => { const p = w.addPlayer('b' + i, 0, true, 'assault'); p.pos = { x: -36, y: 0, z: -20 + i * 2 }; const b = new Bot(w, p); b.think(0); return b; });
+    foe.pos = { x: -30, y: 0, z: -20 }; bots.forEach((b) => (b.spotted = null));
+    const told: [number, boolean][] = []; for (const b of bots) b.told = (_p, go) => { told.push([b.me.id, go]); return true; };
+    return { w, foe, bots, told, radio: new Radio() };
+  };
+  it('chega com atraso, só para o próprio time e por perto, e no máximo dois vão até lá', () => {
+    const { foe, bots, told, radio } = team(6); bots[5].me.pos = { x: 30, y: 0, z: 0 };
+    bots[0].spotted = foe; radio.tick(bots, 0); radio.tick(bots, CALL_DELAY - 0.1); expect(told).toEqual([]);
+    radio.tick(bots, CALL_DELAY + 0.01);
+    expect(told.map((t) => t[0]).sort()).toEqual(bots.slice(1, 5).map((b) => b.me.id)); expect(told.filter((t) => t[1])).toHaveLength(CALL_MOVERS);
+  });
+  it('quem morre antes de falar, ou fala de quem já morreu, não avisa ninguém', () => {
+    for (const who of ['caller', 'foe']) {
+      const { foe, bots, told, radio } = team(3); bots[0].spotted = foe; radio.tick(bots, 0);
+      (who === 'foe' ? foe : bots[0].me).alive = false; radio.tick(bots, 1); expect(told).toEqual([]);
+    }
+  });
+  it('ver um inimigo gera aviso; receber aviso não é repassado', () => {
+    const { b, far, bot, step } = scene(); step(0.3); expect(bot.spotted).toBe(b);
+    bot.spotted = null; b.pos = { ...wall }; step(3); bot.told(far.pos, true); step(0.5); expect(bot.spotted).toBeNull();
+  });
 });
