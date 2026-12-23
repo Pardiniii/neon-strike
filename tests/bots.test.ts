@@ -210,4 +210,13 @@ describe('combate com proteção', () => {
     }
     expect(good).toBeGreaterThanOrEqual(6);
   });
+  it('com escopeta, só puxa o gatilho com a mira no alvo: o primeiro tiro de perto conta', () => {
+    let dmg = 0;
+    for (let seed = 1; seed <= 24; seed++) {
+      const a = arena([], { cls: 'shotgun', temper: 0.6, dist: 5, seed }); let shot = false, d = 0;
+      for (let i = 0; i < 180 && !shot; i++) { a.foe.hp = 1e6; a.w.step(TICK, new Map([[a.me.id, a.bot.think(TICK)]])); for (const e of a.w.events) { if (e.type === 'shot') shot = true; if (e.type === 'hit') d += e.damage; } a.w.events = []; }
+      dmg += d;
+    }
+    expect(dmg / 24).toBeGreaterThan(80);
+  });
 });

@@ -32,6 +32,8 @@ export const BOT_SKILLS: Record<Difficulty, BotSkill> = {
 
 /** Por quanto tempo, depois de perder o alvo de vista, o bot ainda se considera em tiroteio com ele. */
 const FIGHT_MEMORY = 2.5;
+/** Escopeta tem um tiro a cada 0,8 s: o bot centra a mira antes de atirar. Fração do erro de mira que sobra. */
+const SHOTGUN_CARE = 0.5;
 
 export class Bot {
   /** Inimigo que acabou de ver e ainda não avisou ao time (lido por Radio). */
@@ -246,7 +248,7 @@ export class Bot {
         this.errT = this.rnd(0.18, 0.4);
         const settle = clamp((now - this.seenAt) / skill.aimSettle, 0, 1);
         const e = skill.aimStart + (skill.aimBest - skill.aimStart) * settle + Math.hypot(t.vel.x, t.vel.z) * skill.moveError;
-        const a = this.rnd(0, Math.PI * 2), r = Math.sqrt(w.rng()) * e;
+        const a = this.rnd(0, Math.PI * 2), r = Math.sqrt(w.rng()) * e * (def.id === 'shotgun' ? SHOTGUN_CARE : 1);
         this.errX = Math.cos(a) * r; this.errY = Math.sin(a) * r * 0.7;
       }
       const ay = t.pos.y + (this.aimHead ? t.height - 0.16 : t.height * 0.58);
@@ -277,7 +279,7 @@ export class Bot {
       c.aim = (primary === 'sniper' && me.slot === 0 && d > 7) || (d > 22 && me.slot === 0);
       const off = Math.hypot(angDiff(wantYaw, this.yaw), wantPitch - this.pitch);
       const steady = primary !== 'sniper' || me.slot !== 0 || Math.hypot(me.vel.x, me.vel.z) < 0.8;
-      if (now > this.readyAt && off < Math.atan(0.4 / d) + 0.02 && d < def.range && (def.id !== 'shotgun' || d < 18)) {
+      if (now > this.readyAt && off < (def.id === 'shotgun' ? Math.atan(0.1 / d) + 0.01 : Math.atan(0.4 / d) + 0.02) && d < def.range && (def.id !== 'shotgun' || d < 18)) {
         if (this.pauseT > 0) this.pauseT -= dt;
         else {
           if (this.burst <= 0) this.burst = def.auto && d > 7 ? Math.round(this.rnd(skill.burst[0], skill.burst[1])) : 9;
