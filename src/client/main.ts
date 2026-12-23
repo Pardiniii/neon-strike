@@ -4,6 +4,7 @@ import { photoTextures } from './textures';
 import { KNIFE_SWING_SECONDS } from './anim';
 import * as THREE from 'three';
 import { clamp, dirFrom, lerp, type V3 } from '../sim/math';
+import type { Difficulty } from '../sim/bots';
 import { Match, TICK } from '../sim/match';
 import { buildMap } from '../sim/map';
 import { clearLine, floorBelow, raycastAll } from '../sim/physics';
@@ -21,8 +22,10 @@ const params = new URLSearchParams(location.search);
 /** ?auto: um bot joga no seu lugar (para testes e demonstração). */
 const AUTO = params.has('auto');
 const store = { get: (k: string, d: string) => { try { return localStorage.getItem('ns.' + k) ?? d; } catch { return d; } }, set: (k: string, v: string) => { try { localStorage.setItem('ns.' + k, v); } catch { /* armazenamento bloqueado */ } } };
-const opt = { sens: +store.get('sens', '1'), vol: +store.get('vol', '0.6'), gfx: +store.get('gfx', '1'), cls: store.get('cls', 'assault') as ClassId, wheelJump: store.get('wheeljump', '0') === '1', speedo: store.get('speedo', '0') === '1' };
+const DIFF_NOTE: Record<Difficulty, string> = { easy: 'Inimigos demoram a reagir e erram mais.', normal: 'Inimigos no mesmo nível dos seus aliados.', hard: 'Inimigos reagem rápido e miram melhor.' };
+const opt = { sens: +store.get('sens', '1'), vol: +store.get('vol', '0.6'), gfx: +store.get('gfx', '1'), cls: store.get('cls', 'assault') as ClassId, diff: store.get('diff', 'normal') as Difficulty, wheelJump: store.get('wheeljump', '0') === '1', speedo: store.get('speedo', '0') === '1' };
 if (!CLASSES.some((c) => c.id === opt.cls)) opt.cls = 'assault';
+if (!Object.hasOwn(DIFF_NOTE, opt.diff)) opt.diff = 'normal';
 
 const canvas = $<HTMLCanvasElement>('view');
 let renderer: THREE.WebGLRenderer;
@@ -177,13 +180,14 @@ function command(): Command {
 // ---------- Fluxo ----------
 function start() {
   timers.length = 0;
-  match = new Match(opt.cls, (Date.now() ^ (Math.random() * 1e9)) >>> 0, AUTO); hud = new Hud(match.world); if (import.meta.env.DEV) Object.assign(window, { __match: match });
+  match = new Match(opt.cls, (Date.now() ^ (Math.random() * 1e9)) >>> 0, AUTO, opt.diff); hud = new Hud(match.world); if (import.meta.env.DEV) Object.assign(window, { __match: match });
   for (const m of models) scene.remove(m.root, m.blob);
   models = match.world.players.map((p) => { const m = new CharacterModel(p.team, mats, blobMat); scene.add(m.root, m.blob); return m; });
   prev = match.world.players.map((p) => ({ ...p.pos })); yaw = match.world.players[0].yaw; pitch = 0; acc = 0; v.eye = 1.66; slotReq = -1; hops = 0; resume();
 }
 function resume() { state = 'play'; $('menu').hidden = true; $('hud').hidden = false; $('result').hidden = true; sound.start(); keys.clear(); if (!AUTO) void lock(); (document.activeElement as HTMLElement | null)?.blur(); }
-function showMenu(label: string, sub: string) { $('menu').hidden = false; $('play').textContent = label; $('sub').textContent = sub; $('quit').hidden = state !== 'pause'; $('keys').hidden = state === 'end'; keys.clear(); mouse.l = false; aimInput.release(); }
+function showMenu(label: string, sub: string) { $('menu').hidden = false; $('play').textContent = label; $('sub').textContent = sub; $('quit').hidden = state !== 'pause'; $('keys').hidden = state === 'end'; $<HTMLFieldSetElement>('diff').disabled = state === 'pause'; showDiff(); keys.clear(); mouse.l = false; aimInput.release(); }
+function showDiff() { $('diffnote').textContent = state === 'pause' ? 'Só dá para mudar entre partidas.' : DIFF_NOTE[opt.diff]; }
 function pause() { state = 'pause'; sound.suspend(); showMenu('CONTINUAR', 'PARTIDA PAUSADA · a classe escolhida vale no próximo respawn'); }
 function finish() {
   state = 'end'; document.exitPointerLock?.(); $('hud').hidden = true; const w = match!.world, r = w.mode.winner(w.score);
@@ -196,6 +200,11 @@ for (const [id, k, f] of [['sens', 'sens', (n: number) => n.toFixed(2)], ['vol',
   const i = $<HTMLInputElement>(id), show = () => ((i.nextElementSibling as HTMLOutputElement).value = f(opt[k])); i.value = String(opt[k]); show();
   i.addEventListener('input', () => { opt[k] = +i.value; store.set(k, i.value); sound.volume = opt.vol; show(); });
 }
+for (const r of document.querySelectorAll<HTMLInputElement>('#diff input')) {
+  r.checked = r.value === opt.diff;
+  r.addEventListener('change', () => { opt.diff = r.value as Difficulty; store.set('diff', r.value); showDiff(); });
+}
+showDiff();
 const aimBtn = $<HTMLButtonElement>('aimmode');
 const showAim = () => { aimBtn.textContent = aimInput.mode === 'toggle' ? 'Alternar' : 'Segurar'; aimBtn.setAttribute('aria-pressed', String(aimInput.mode === 'toggle')); };
 showAim(); aimBtn.addEventListener('click', () => { aimInput.mode = aimInput.mode === 'toggle' ? 'hold' : 'toggle'; aimInput.release(); aimInput.reset(); store.set('aim', aimInput.mode); showAim(); });
