@@ -6,7 +6,7 @@ import { TeamDeathmatch } from '../src/sim/mode';
 import { CALL_DELAY, CALL_MOVERS, Radio } from '../src/sim/radio';
 import { rollTemper } from '../src/sim/temper';
 import type { ClassId } from '../src/sim/weapons';
-import { World } from '../src/sim/world';
+import { idleCommand, World } from '../src/sim/world';
 import { duel } from './helpers';
 
 const LEVELS: Difficulty[] = ['easy', 'normal', 'hard'];
@@ -124,5 +124,33 @@ describe('aviso entre aliados', () => {
   it('ver um inimigo gera aviso; receber aviso não é repassado', () => {
     const { b, far, bot, step } = scene(); step(0.3); expect(bot.spotted).toBe(b);
     bot.spotted = null; b.pos = { ...wall }; step(3); bot.told(far.pos, true); step(0.5); expect(bot.spotted).toBeNull();
+  });
+});
+
+describe('passos', () => {
+  /** `b` corre (ou anda) em volta de um ponto a `d` metros de `a`, que está de costas e parado. */
+  const heard = (o: { d?: number; walk?: boolean; crouch?: boolean; level?: Difficulty; team?: 0 | 1 }) => {
+    let n = 0;
+    for (let s = 0; s < 10; s++) {
+      const { w, a, b } = duel(); for (let i = 0; i < s; i++) w.rng();
+      const bot = new Bot(w, a, BOT_SKILLS[o.level ?? 'normal']); a.yaw = Math.PI; b.team = o.team ?? 1; b.pos.z = a.pos.z - (o.d ?? 7); b.pos.x -= 1; bot.think(0);
+      let ok = false;
+      for (let i = 0; i < 180 && !ok; i++) {
+        w.step(TICK, new Map([[b.id, { ...idleCommand(-Math.PI / 2), forward: i % 40 < 20 ? 1 : -1, walk: !!o.walk, crouch: !!o.crouch }]]));
+        bot.hear(w.events); w.events = []; ok = !!bot['lastSeen'];
+      }
+      if (ok) n++;
+    }
+    return n / 10;
+  };
+  it('ouve quem corre nas suas costas', () => expect(heard({})).toBeGreaterThan(0.6));
+  it('não ouve quem anda com Shift ou agachado, nem aliados', () => { expect(heard({ walk: true })).toBe(0); expect(heard({ crouch: true })).toBe(0); expect(heard({ team: 0 })).toBe(0); });
+  it('longe não ouve, e o difícil ouve de mais longe que o fácil', () => { expect(heard({ d: 22, level: 'hard' })).toBe(0); expect(heard({ d: 13, level: 'hard' })).toBeGreaterThan(heard({ d: 13, level: 'easy' })); });
+  it('em tiroteio, passos de outro inimigo não distraem', () => {
+    const { w, a } = duel(), far = w.addPlayer('far', 1, false, 'assault'), bot = new Bot(w, a); a.yaw = 0; a.hp = 1e6;
+    for (let i = 0; i < 60; i++) { w.step(TICK, new Map([[a.id, bot.think(TICK)]])); w.players[1].hp = 100; } w.events = [];
+    far.pos = { x: a.pos.x, y: 0, z: a.pos.z + 5 }; const seen = { ...bot['lastSeen']! };
+    for (let i = 0; i < 40; i++) bot.hear([{ type: 'step', id: far.id, mat: 'ground' }]);
+    expect(bot['lastSeen']).toEqual(seen);
   });
 });

@@ -9,6 +9,8 @@ export interface BotSkill {
   reaction: number; reactionVar: number; fov: number; sight: number;
   /** Alcance (m) em que ouve tiros e chance de dar atenção a cada um. */
   hearing: number; notice: number;
+  /** Alcance (m) em que ouve passos de corrida; com parede no caminho cai para 60%. */
+  steps: number;
   /** Erro de mira (rad) ao ver o alvo, erro mínimo e tempo para afinar. */
   aimStart: number; aimBest: number; aimSettle: number; moveError: number;
   headshot: number; turnSpeed: number; burst: readonly [number, number]; burstPause: readonly [number, number];
@@ -16,15 +18,15 @@ export interface BotSkill {
 }
 export type Difficulty = 'easy' | 'normal' | 'hard';
 const NORMAL: BotSkill = {
-  reaction: 0.36, reactionVar: 0.16, fov: 1.05, sight: 70, hearing: 30, notice: 0.12,
+  reaction: 0.36, reactionVar: 0.16, fov: 1.05, sight: 70, hearing: 30, notice: 0.12, steps: 13,
   aimStart: 0.06, aimBest: 0.017, aimSettle: 1.3, moveError: 0.004,
   headshot: 0.15, turnSpeed: 6.5, burst: [3, 6], burstPause: [0.22, 0.5],
   retreatHp: 35, retreatChance: 0.6,
 };
 export const BOT_SKILLS: Record<Difficulty, BotSkill> = {
-  easy: { ...NORMAL, reaction: 0.58, reactionVar: 0.22, hearing: 20, notice: 0.07, aimStart: 0.085, aimBest: 0.028, aimSettle: 1.9, moveError: 0.007, headshot: 0.05, turnSpeed: 5, burst: [2, 5], burstPause: [0.4, 0.85], retreatChance: 0.35 },
+  easy: { ...NORMAL, reaction: 0.58, reactionVar: 0.22, hearing: 20, notice: 0.07, steps: 9, aimStart: 0.085, aimBest: 0.028, aimSettle: 1.9, moveError: 0.007, headshot: 0.05, turnSpeed: 5, burst: [2, 5], burstPause: [0.4, 0.85], retreatChance: 0.35 },
   normal: NORMAL,
-  hard: { ...NORMAL, reaction: 0.25, reactionVar: 0.08, hearing: 38, notice: 0.18, aimStart: 0.042, aimBest: 0.011, aimSettle: 0.85, moveError: 0.0025, headshot: 0.27, turnSpeed: 8, burstPause: [0.16, 0.36], retreatChance: 0.75 },
+  hard: { ...NORMAL, reaction: 0.25, reactionVar: 0.08, hearing: 38, notice: 0.18, steps: 17, aimStart: 0.042, aimBest: 0.011, aimSettle: 0.85, moveError: 0.0025, headshot: 0.27, turnSpeed: 8, burstPause: [0.16, 0.36], retreatChance: 0.75 },
 };
 
 /** Por quanto tempo, depois de perder o alvo de vista, o bot ainda se considera em tiroteio com ele. */
@@ -33,7 +35,7 @@ const FIGHT_MEMORY = 2.5;
 export class Bot {
   /** Inimigo que acabou de ver e ainda não avisou ao time (lido por Radio). */
   spotted: Player | null = null;
-  private foe: Player | null = null; private fightT = -99; private glanceYaw = 0; private glanceUntil = -1;
+  private foe: Player | null = null; private fightT = -99; private glanceYaw = 0; private glanceUntil = -1; private stepT = 0;
   private yaw = 0; private pitch = 0;
   private path: V3[] = []; private pathI = 0; private goal: V3 | null = null; private urgent = false;
   private target: Player | null = null; private visible = false;
@@ -72,8 +74,16 @@ export class Bot {
       else if (e.type === 'shot' && e.weapon !== 'knife') {
         const p = this.w.players[e.id];
         if (p.team !== me.team && !this.engaged && dist(p.pos, me.pos) < this.skill.hearing && this.w.rng() < this.skill.notice) this.alert(p.pos, 5);
-      }
+      } else if (e.type === 'step' || e.type === 'land') this.hearStep(this.w.players[e.id]);
     }
+  }
+  /** Passos e quedas: a direção é boa, a distância é um palpite. Andar devagar ou agachado não gera o evento. */
+  private hearStep(p: Player) {
+    const { w, me } = this, d = dist(p.pos, me.pos);
+    if (p.team === me.team || this.engaged || d > this.skill.steps || w.time < this.stepT || w.time < this.retreatUntil) return;
+    if (d > this.skill.steps * 0.6 && !clearLine(w.map.boxes, eyeOf(me), eyeOf(p))) return;
+    if (w.rng() > 0.35) return;
+    this.stepT = w.time + 1.2; this.alert(p.pos, 0.5 + d * 0.15);
   }
   private alert(pos: V3, blur: number) {
     this.lastSeen = { x: pos.x + this.rnd(-blur, blur), y: pos.y, z: pos.z + this.rnd(-blur, blur) };
