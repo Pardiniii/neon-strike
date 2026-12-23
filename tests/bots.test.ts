@@ -6,7 +6,9 @@ import { TeamDeathmatch } from '../src/sim/mode';
 import { CALL_DELAY, CALL_MOVERS, Radio } from '../src/sim/radio';
 import { rollTemper } from '../src/sim/temper';
 import type { ClassId } from '../src/sim/weapons';
-import { idleCommand, World } from '../src/sim/world';
+import { clearLine } from '../src/sim/physics';
+import type { Box } from '../src/sim/map';
+import { eyeOf, idleCommand, World } from '../src/sim/world';
 import { duel } from './helpers';
 
 const LEVELS: Difficulty[] = ['easy', 'normal', 'hard'];
@@ -152,5 +154,52 @@ describe('passos', () => {
     far.pos = { x: a.pos.x, y: 0, z: a.pos.z + 5 }; const seen = { ...bot['lastSeen']! };
     for (let i = 0; i < 40; i++) bot.hear([{ type: 'step', id: far.id, mat: 'ground' }]);
     expect(bot['lastSeen']).toEqual(seen);
+  });
+});
+
+describe('combate com proteção', () => {
+  const box = (x0: number, z0: number, x1: number, z1: number): Box => ({ x0, y0: 0, z0, x1, y1: 3, z1, mat: 'concrete', tint: 0 });
+  /** Arena aberta com as paredes dadas. Bot em (0,0), inimigo parado e imortal em (0,-dist). */
+  const arena = (boxes: Box[], o: { cls?: ClassId; dist?: number; temper: number; seed?: number }) => {
+    const at = (x: number, z: number) => ({ x, y: 0, z }), pois = [at(0, 8), at(6, 8), at(-6, 8), at(0, -8)];
+    const w = new World(TeamDeathmatch, o.seed ?? 1, { boxes, lamps: [], signs: [], cars: [], spawns: [[at(0, 0)], [at(0, -(o.dist ?? 18))]], pois });
+    const me = w.addPlayer('bot', 0, true, o.cls ?? 'assault'), foe = w.addPlayer('foe', 1, false, 'assault'), bot = new Bot(w, me);
+    me.pos = at(0, 0); foe.pos = at(0, -(o.dist ?? 18)); me.yaw = 0; me.protectT = foe.protectT = 0; bot.think(0); bot.temper = o.temper;
+    const sees = () => clearLine(boxes, eyeOf(me), eyeOf(foe));
+    const step = (secs: number, each?: () => void) => { for (let i = 0; i < secs * 60; i++) { foe.hp = 1e6; w.step(TICK, new Map([[me.id, bot.think(TICK)]])); bot.hear(w.events); w.events = []; each?.(); } };
+    return { w, me, foe, bot, sees, step };
+  };
+  const WALL = [box(0.8, -2.5, 4.5, -2)];
+  /** Quantas vezes, em 15 s, o bot saiu da vista do inimigo e voltou. */
+  const peeks = (temper: number, cls: ClassId) => {
+    let n = 0;
+    for (let seed = 1; seed <= 4; seed++) { const a = arena(WALL, { temper, cls, seed }); let hid = false; a.step(15, () => { if (!a.sees()) hid = true; else if (hid) { hid = false; n++; } }); }
+    return n / 4;
+  };
+
+  it('cauteloso se esconde e volta a espiar; agressivo quase nunca', () => {
+    const shy = peeks(0.15, 'assault'), bold = peeks(1, 'assault');
+    expect(shy).toBeGreaterThanOrEqual(1); expect(bold).toBeLessThan(shy * 0.5);
+  });
+  it('sniper costuma sair da vista logo depois do tiro', () => {
+    let hid = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const a = arena(WALL, { temper: 0.2, cls: 'sniper', dist: 24, seed }); for (let i = 0; i < 40 && a.me.mag[0] === 5; i++) a.step(0.1);
+      let h = 0; a.step(2, () => { if (!a.sees()) h++; }); if (h > 30) hid++;
+    }
+    expect(hid).toBeGreaterThanOrEqual(7);
+  });
+  it('recarrega atrás da proteção, sem trocar para a pistola, e volta', () => {
+    const a = arena(WALL, { temper: 0.1, dist: 12 }); a.step(0.6); a.me.mag[0] = 0;
+    let hidden = 0, slots = new Set<number>(); a.step(3.2, () => { if (!a.sees()) hidden++; slots.add(a.me.slot); });
+    expect([...slots]).toEqual([0]); expect(hidden).toBeGreaterThan(60); expect(a.me.mag[0]).toBeGreaterThan(20);
+    let back = false; a.step(3, () => { back ||= a.sees(); }); expect(back).toBe(true);
+  });
+  it('em campo aberto, sem onde se esconder, puxa a pistola', () => {
+    const a = arena([], { temper: 0.1, dist: 10 }); a.step(0.6); a.me.mag[0] = 0; a.step(0.7); expect(a.me.slot).toBe(1);
+  });
+  it('escondido no meio do tiroteio, continua ignorando avisos', () => {
+    const a = arena(WALL, { temper: 0.1, dist: 12 }); a.step(0.6); a.me.mag[0] = 0; let asked = 0;
+    a.step(2.5, () => { if (!a.sees()) { asked++; expect(a.bot.told({ x: 20, y: 0, z: 20 }, true)).toBe(false); } }); expect(asked).toBeGreaterThan(30);
   });
 });

@@ -36,6 +36,8 @@ export class Bot {
   /** Inimigo que acabou de ver e ainda não avisou ao time (lido por Radio). */
   spotted: Player | null = null;
   private foe: Player | null = null; private fightT = -99; private glanceYaw = 0; private glanceUntil = -1; private stepT = 0;
+  /** Ponto de onde lutava antes de se proteger; próxima vez que pode se proteger; já decidiu o que fazer com o pente vazio. */
+  private peek: V3 | null = null; private duckT = 0; private emptyAsked = false;
   private yaw = 0; private pitch = 0;
   private path: V3[] = []; private pathI = 0; private goal: V3 | null = null; private urgent = false;
   private target: Player | null = null; private visible = false;
@@ -55,7 +57,7 @@ export class Bot {
   private rnd = (a: number, b: number) => a + (b - a) * this.w.rng();
 
   /** Vendo o alvo, ou perdeu ele de vista há pouco e ele segue vivo: nada de longe tira o bot daqui. */
-  get engaged() { return this.visible || (!!this.foe?.alive && this.w.time - this.fightT < FIGHT_MEMORY); }
+  get engaged() { return this.visible || (!!this.foe?.alive && (!!this.peek || this.w.time - this.fightT < FIGHT_MEMORY)); }
 
   /** Aviso de um aliado. `go`: pode ir até lá; senão só olha. Devolve se deu atenção. */
   told(pos: V3, go: boolean): boolean {
@@ -88,6 +90,7 @@ export class Bot {
   private alert(pos: V3, blur: number) {
     this.lastSeen = { x: pos.x + this.rnd(-blur, blur), y: pos.y, z: pos.z + this.rnd(-blur, blur) };
     this.lastSeenT = this.w.time; this.goal = null;
+    if (this.peek) { this.peek = null; this.retreatUntil = -1; }
   }
 
   private sees(o: Player): boolean {
@@ -157,17 +160,29 @@ export class Bot {
     this.holdYaw = Math.atan2(-(at.x - me.pos.x), -(at.z - me.pos.z)); this.holdUntil = w.time + secs; this.goal = null;
   }
 
-  private findCover(from: V3): boolean {
+  /** Protege-se por perto por `secs` segundos e depois volta a espiar do mesmo ponto. */
+  private duck(from: V3, secs: number): boolean {
+    const now = this.w.time;
+    this.duckT = now + 2;
+    if (!this.findCover(from, 5)) return false;
+    this.peek = { ...this.me.pos }; this.retreatUntil = now + secs; this.duckT = now + secs + this.rnd(2, 5); this.burst = 0;
+    return true;
+  }
+
+  private findCover(from: V3, reach = 9): boolean {
     const { w, me } = this, eye = { x: from.x, y: from.y + 1.6, z: from.z };
     let best: V3 | null = null, bd = Infinity;
     for (let i = 0; i < 24; i++) {
-      const id = w.nav.nearest({ x: me.pos.x + this.rnd(-9, 9), y: me.pos.y, z: me.pos.z + this.rnd(-9, 9) });
+      const id = w.nav.nearest({ x: me.pos.x + this.rnd(-reach, reach), y: me.pos.y, z: me.pos.z + this.rnd(-reach, reach) });
       if (id < 0) continue;
       const n = w.nav.nodes[id], d = dist(n, me.pos);
       if (Math.abs(n.y - me.pos.y) > 1 || d >= bd || clearLine(w.map.boxes, eye, { x: n.x, y: n.y + 1.2, z: n.z })) continue;
       best = { x: n.x, y: n.y, z: n.z }; bd = d;
     }
-    return !!best && this.setGoal(best, true);
+    if (!best || !this.setGoal(best, true)) return false;
+    // Proteção "perto" que exige dar a volta não serve
+    if (reach <= 5 && this.path.length > 7) { this.goal = null; this.urgent = false; return false; }
+    return true;
   }
 
   think(dt: number): Command {
@@ -177,7 +192,7 @@ export class Bot {
       return c;
     }
     if (!this.wasAlive) {
-      this.wasAlive = true; this.yaw = me.yaw; this.pitch = 0; this.target = null; this.visible = false; this.lastSeen = null; this.goal = null; this.retreatUntil = -1; this.stuckT = 0; this.holdUntil = this.glanceUntil = -1; this.foe = this.spotted = null; this.slow = false; this.temper = rollTemper(me.cls, w.rng);
+      this.wasAlive = true; this.yaw = me.yaw; this.pitch = 0; this.target = null; this.visible = false; this.lastSeen = null; this.goal = null; this.retreatUntil = -1; this.stuckT = 0; this.holdUntil = this.glanceUntil = -1; this.foe = this.spotted = this.peek = null; this.duckT = 0; this.slow = false; this.temper = rollTemper(me.cls, w.rng);
       this.lastHp = me.hp;
     }
     if ((this.senseT -= dt) <= 0) { this.senseT = 0.1; this.sense(); }
@@ -189,6 +204,13 @@ export class Bot {
     // Levar tiro sem ver de onde: parar ali é morrer
     if (me.hp < this.lastHp && !this.visible) this.holdUntil = -1;
     this.lastHp = me.hp;
+    if (this.peek && !this.foe?.alive) { this.peek = null; this.retreatUntil = -1; }
+    // Pente vazio na troca de tiros: recarregar protegido, se houver onde (uma decisão por pente)
+    if (me.mag[0] > 0) this.emptyAsked = false;
+    else if (t && this.visible && me.slot === 0 && !this.emptyAsked && now > this.retreatUntil) {
+      this.emptyAsked = true;
+      if (dist(t.pos, me.pos) > 5 && w.rng() < 1.05 - this.temper * 0.6) this.duck(t.pos, def.reload + 0.3);
+    }
     const retreating = now < this.retreatUntil;
 
     let wantYaw = this.yaw, wantPitch = 0, moveX = 0, moveZ = 0, turn = skill.turnSpeed;
@@ -218,10 +240,11 @@ export class Bot {
         if (!close && this.burst > 0) { c.forward = 0; c.right = 0; c.crouch = d > 18 && this.aimHead; }
       }
       // Trocar para a pistola em vez de recarregar de perto; faca quando encostado
-      if (me.slot === 0 && me.mag[0] === 0 && d < 14 && me.mag[1] > 0) c.slot = 1;
+      if (me.slot === 0 && me.mag[0] === 0 && !(retreating && this.peek) && d < 14 && me.mag[1] > 0) c.slot = 1;
       if (me.slot !== 2 && d < 1.8 && me.mag[me.slot] === 0) c.slot = 2;
       if (me.slot === 2 && d > 3) c.slot = me.mag[0] > 0 ? 0 : 1;
 
+      if (!retreating) this.peek = null;
       c.aim = (primary === 'sniper' && me.slot === 0 && d > 7) || (d > 22 && me.slot === 0);
       const off = Math.hypot(angDiff(wantYaw, this.yaw), wantPitch - this.pitch);
       const steady = primary !== 'sniper' || me.slot !== 0 || Math.hypot(me.vel.x, me.vel.z) < 0.8;
@@ -234,14 +257,20 @@ export class Bot {
           if (me.sinceShot < dt * 0.5 + 1e-6 && --this.burst <= 0) { this.pauseT = this.rnd(skill.burstPause[0], skill.burstPause[1]); this.aimHead = w.rng() < skill.headshot; }
         }
       }
+      // Depois do tiro da sniper ou de uma rajada, às vezes sair da vista e voltar
+      if (!retreating && now > this.duckT && me.slot === 0 && me.sinceShot < dt * 0.5 + 1e-6 && d > 8 && (primary === 'sniper' || (this.burst <= 0 && primary !== 'shotgun'))
+        && w.rng() < (primary === 'sniper' ? 0.9 - this.temper * 0.7 : 0.6 - this.temper * 0.6)) this.duck(t.pos, this.rnd(1.1, 2));
     } else {
       if (me.slot !== 0 && me.switchT <= 0) c.slot = 0;
-      if (me.slot === 0 && me.mag[0] < def.mag * 0.55 && now - this.lastSeenT > 1.2) c.reload = true;
+      if (me.slot === 0 && me.mag[0] < def.mag * 0.55 && (this.peek || now - this.lastSeenT > 1.2)) c.reload = true;
+      if (this.peek && retreating && !this.goal) c.crouch = true;
+      if (this.peek && !retreating && !this.goal && !this.setGoal(this.peek, true)) this.peek = null;
       if (!retreating && this.lastSeen && now - this.lastSeenT < 6 && !this.urgent && (!this.goal || dist2D(this.goal, this.lastSeen) > 4)) {
         // Perdeu o inimigo de vista: agressivos perseguem, cautelosos esperam ele reaparecer
         if (this.chaseFor !== this.lastSeen) {
           this.chaseFor = this.lastSeen;
-          if (w.rng() > 0.25 + this.temper * 1.1) this.hold(this.rnd(2, 5), this.lastSeen);
+          if (this.holding) this.holdYaw = Math.atan2(-(this.lastSeen.x - me.pos.x), -(this.lastSeen.z - me.pos.z));
+          else if (w.rng() > 0.25 + this.temper * 1.1) this.hold(this.rnd(2, 5), this.lastSeen);
         }
         if (!this.holding && !this.setGoal(this.lastSeen)) this.lastSeen = null;
       }
@@ -257,6 +286,7 @@ export class Bot {
       while (this.pathI < this.path.length && dist2D(this.path[this.pathI], me.pos) < 0.6) this.pathI++;
       if (this.pathI >= this.path.length) {
         const calm = !this.urgent && !retreating;
+        if (!retreating) this.peek = null;
         this.goal = null; this.urgent = false;
         if (calm && w.rng() < 1.05 - this.temper) this.hold(this.rnd(1.5, 3) + (1 - this.temper) * this.rnd(1, 6));
         if (this.lastSeen && dist2D(this.lastSeen, me.pos) < 4) this.lastSeen = null;
@@ -273,7 +303,7 @@ export class Bot {
         if (!fighting) {
           if ((this.lookT -= dt) <= 0) { this.lookT = this.rnd(0.8, 2); this.lookOff = w.rng() < 0.45 ? this.rnd(-0.9, 0.9) : 0; }
           const far = this.path[Math.min(this.path.length - 1, this.pathI + 4)];
-          const alerted = this.lastSeen && now - this.lastSeenT < 3 ? this.lastSeen : null;
+          const alerted = this.lastSeen && (this.peek || now - this.lastSeenT < 3) ? this.lastSeen : null;
           wantYaw = alerted ? Math.atan2(-(alerted.x - me.pos.x), -(alerted.z - me.pos.z)) : Math.atan2(-(far.x - me.pos.x), -(far.z - me.pos.z)) + this.lookOff;
           wantPitch = clamp((far.y - me.pos.y) * 0.08, -0.3, 0.3);
           turn = alerted ? 5.5 : 3.5;
