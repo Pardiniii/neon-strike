@@ -1,4 +1,5 @@
 import { angDiff, clamp, dist, dist2D, lerp, type V3 } from './math';
+import { INDOOR } from './map';
 import { clearLine } from './physics';
 import { rollTemper } from './temper';
 import { CLASSES } from './weapons';
@@ -38,6 +39,8 @@ export class Bot {
   private foe: Player | null = null; private fightT = -99; private glanceYaw = 0; private glanceUntil = -1; private stepT = 0;
   /** Ponto de onde lutava antes de se proteger; próxima vez que pode se proteger; já decidiu o que fazer com o pente vazio. */
   private peek: V3 | null = null; private duckT = 0; private emptyAsked = false;
+  /** Ponto por onde o inimigo deve passar, vigiado da emboscada. */
+  private trap: V3 | null = null;
   private yaw = 0; private pitch = 0;
   private path: V3[] = []; private pathI = 0; private goal: V3 | null = null; private urgent = false;
   private target: Player | null = null; private visible = false;
@@ -89,7 +92,7 @@ export class Bot {
   }
   private alert(pos: V3, blur: number) {
     this.lastSeen = { x: pos.x + this.rnd(-blur, blur), y: pos.y, z: pos.z + this.rnd(-blur, blur) };
-    this.lastSeenT = this.w.time; this.goal = null;
+    this.lastSeenT = this.w.time; this.goal = this.trap = null;
     if (this.peek) { this.peek = null; this.retreatUntil = -1; }
   }
 
@@ -138,6 +141,7 @@ export class Bot {
       const d = dist2D(q, me.pos);
       if (d < 9) continue;
       let v = this.rnd(0, 26) - d * 0.35 + q.x * dirX * push + (q.y > 1 ? 6 : 0);
+      if (me.cls === 'shotgun' && q.x > INDOOR.x0 && q.x < INDOOR.x1 && q.z > INDOOR.z0) v += 8;
       // Andar em grupo: prefere destinos perto de aliados
       for (const o of w.players) if (o !== me && o.alive && o.team === me.team && dist2D(o.pos, q) < 12) v += 3;
       if (v > bs) { bs = v; best = q; }
@@ -169,6 +173,26 @@ export class Bot {
     return true;
   }
 
+  /** Escopeta: espera fora da vista de `foe`, a poucos metros do caminho que ele faria até aqui. */
+  private ambush(foe: V3): boolean {
+    const { w, me } = this, way = w.nav.path(foe, me.pos), eye = { x: foe.x, y: foe.y + 1.6, z: foe.z };
+    if (!way) return false;
+    let best: V3 | null = null, bs = Infinity, trap: V3 | null = null;
+    for (let i = 0; i < 16; i++) {
+      const id = w.nav.nearest({ x: me.pos.x + this.rnd(-7, 7), y: me.pos.y, z: me.pos.z + this.rnd(-7, 7) });
+      if (id < 0) continue;
+      const n = w.nav.nodes[id], from = { x: n.x, y: n.y + 1.6, z: n.z };
+      if (Math.abs(n.y - me.pos.y) > 1 || clearLine(w.map.boxes, eye, from)) continue;
+      // Primeiro ponto do caminho que dá para ver daqui: é onde o inimigo vai aparecer
+      const p = way.find((q) => dist(q, n) < 16 && clearLine(w.map.boxes, from, { x: q.x, y: q.y + 1.3, z: q.z }));
+      if (!p) continue;
+      const d = dist(p, n), s = Math.abs(d - 4) + dist(n, me.pos) * 0.4;
+      if (d > 1.5 && d < 8 && s < bs) { bs = s; best = { x: n.x, y: n.y, z: n.z }; trap = p; }
+    }
+    if (!best || !this.setGoal(best, true)) return false;
+    this.trap = trap; return true;
+  }
+
   private findCover(from: V3, reach = 9): boolean {
     const { w, me } = this, eye = { x: from.x, y: from.y + 1.6, z: from.z };
     let best: V3 | null = null, bd = Infinity;
@@ -192,7 +216,7 @@ export class Bot {
       return c;
     }
     if (!this.wasAlive) {
-      this.wasAlive = true; this.yaw = me.yaw; this.pitch = 0; this.target = null; this.visible = false; this.lastSeen = null; this.goal = null; this.retreatUntil = -1; this.stuckT = 0; this.holdUntil = this.glanceUntil = -1; this.foe = this.spotted = this.peek = null; this.duckT = 0; this.slow = false; this.temper = rollTemper(me.cls, w.rng);
+      this.wasAlive = true; this.yaw = me.yaw; this.pitch = 0; this.target = null; this.visible = false; this.lastSeen = null; this.goal = null; this.retreatUntil = -1; this.stuckT = 0; this.holdUntil = this.glanceUntil = -1; this.foe = this.spotted = this.peek = this.trap = null; this.duckT = 0; this.slow = false; this.temper = rollTemper(me.cls, w.rng);
       this.lastHp = me.hp;
     }
     if ((this.senseT -= dt) <= 0) { this.senseT = 0.1; this.sense(); }
@@ -239,6 +263,11 @@ export class Bot {
         const close = primary === 'smg' || primary === 'shotgun' || d < 8;
         if (!close && this.burst > 0) { c.forward = 0; c.right = 0; c.crouch = d > 18 && this.aimHead; }
       }
+      // Escopeta com o inimigo longe: em vez de atravessar campo aberto, sair da vista e esperar
+      if (primary === 'shotgun' && !retreating && d > 14 && now > this.duckT) {
+        this.duckT = now + 5;
+        if (w.rng() < 1 - this.temper * 0.7 && this.ambush(t.pos)) this.retreatUntil = now + 2.5;
+      }
       // Trocar para a pistola em vez de recarregar de perto; faca quando encostado
       if (me.slot === 0 && me.mag[0] === 0 && !(retreating && this.peek) && d < 14 && me.mag[1] > 0) c.slot = 1;
       if (me.slot !== 2 && d < 1.8 && me.mag[me.slot] === 0) c.slot = 2;
@@ -270,9 +299,10 @@ export class Bot {
         if (this.chaseFor !== this.lastSeen) {
           this.chaseFor = this.lastSeen;
           if (this.holding) this.holdYaw = Math.atan2(-(this.lastSeen.x - me.pos.x), -(this.lastSeen.z - me.pos.z));
+          else if (primary === 'shotgun' && dist2D(this.lastSeen, me.pos) > 7 && w.rng() < 1 - this.temper * 0.7 && this.ambush(this.lastSeen)) { /* a caminho da emboscada */ }
           else if (w.rng() > 0.25 + this.temper * 1.1) this.hold(this.rnd(2, 5), this.lastSeen);
         }
-        if (!this.holding && !this.setGoal(this.lastSeen)) this.lastSeen = null;
+        if (!this.holding && !this.trap && !this.setGoal(this.lastSeen)) this.lastSeen = null;
       }
       if (this.holding) {
         if ((this.lookT -= dt) <= 0) { this.lookT = this.rnd(0.9, 2.2); this.lookOff = this.rnd(-0.35, 0.35); }
@@ -287,6 +317,7 @@ export class Bot {
       if (this.pathI >= this.path.length) {
         const calm = !this.urgent && !retreating;
         if (!retreating) this.peek = null;
+        if (this.trap) { this.hold(this.rnd(3, 7), this.trap); this.trap = null; }
         this.goal = null; this.urgent = false;
         if (calm && w.rng() < 1.05 - this.temper) this.hold(this.rnd(1.5, 3) + (1 - this.temper) * this.rnd(1, 6));
         if (this.lastSeen && dist2D(this.lastSeen, me.pos) < 4) this.lastSeen = null;

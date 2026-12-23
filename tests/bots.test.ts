@@ -202,4 +202,12 @@ describe('combate com proteção', () => {
     const a = arena(WALL, { temper: 0.1, dist: 12 }); a.step(0.6); a.me.mag[0] = 0; let asked = 0;
     a.step(2.5, () => { if (!a.sees()) { asked++; expect(a.bot.told({ x: 20, y: 0, z: 20 }, true)).toBe(false); } }); expect(asked).toBeGreaterThan(30);
   });
+  it('escopeta com inimigo longe espera fora da vista, perto de onde ele vai passar', () => {
+    const wall = [box(-12, -4.5, -1, -4), box(1, -4.5, 12, -4)]; let good = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      const a = arena(wall, { cls: 'shotgun', temper: 0.2, dist: 26, seed }); a.me.pos = { x: 3, y: 0, z: 2 }; a.bot.told({ ...a.foe.pos }, true); a.step(3);
+      if (a.bot.holding && !a.sees() && Math.hypot(a.me.pos.x, a.me.pos.z + 4) < 9) good++;
+    }
+    expect(good).toBeGreaterThanOrEqual(6);
+  });
 });
