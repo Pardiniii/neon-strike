@@ -82,7 +82,7 @@ it('partida completa só com bots: dura 5 min, equilibrada, sem bots presos', ()
       w.players.forEach((p, i) => {
         const l = last[i]; n++; if (p.pos.y > 3) up++;
         expect(Number.isFinite(p.pos.x) && Math.abs(p.pos.x) < 40 && Math.abs(p.pos.z) < 30).toBe(true);
-        if (!p.alive || m.bots[i]['visible'] || Math.hypot(p.pos.x - l.x, p.pos.z - l.z) > 1) last[i] = { ...p.pos, t: w.time };
+        if (!p.alive || m.bots[i].holding || m.bots[i]['visible'] || Math.hypot(p.pos.x - l.x, p.pos.z - l.z) > 1) last[i] = { ...p.pos, t: w.time };
         else if (w.time - l.t > 5) { stuck++; last[i].t = w.time; }
       });
     }

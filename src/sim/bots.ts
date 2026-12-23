@@ -1,5 +1,6 @@
-import { angDiff, clamp, dist, dist2D, type V3 } from './math';
+import { angDiff, clamp, dist, dist2D, lerp, type V3 } from './math';
 import { clearLine } from './physics';
+import { rollTemper } from './temper';
 import { CLASSES } from './weapons';
 import { eyeOf, idleCommand, type Command, type GameEvent, type Player, type World } from './world';
 
@@ -33,9 +34,15 @@ export class Bot {
   private senseT: number; private seenAt = 0; private readyAt = 0; private lastSeen: V3 | null = null; private lastSeenT = -99;
   private errX = 0; private errY = 0; private errT = 0; private aimHead = false;
   private burst = 0; private pauseT = 0; private strafe = 0; private strafeT = 0; private retreatUntil = -1; private lookT = 0; private lookOff = 0;
+  /** 0 = cauteloso, 1 = agressivo. Sorteado a cada vida conforme a arma (temper.ts). */
+  temper = 0.5;
+  private holdUntil = -1; private holdYaw = 0; private slow = false; private chaseFor: V3 | null = null;
   private stuckT = 0; private stuckPos: V3 = { x: 0, y: 0, z: 0 }; private jumpT = 0; private cutT = 0; private wasAlive = false; private semiUp = false; private lastHp = 100;
 
   constructor(private w: World, readonly me: Player, readonly skill: BotSkill = BOT_SKILLS.normal) { this.senseT = w.rng() * 0.12; }
+
+  /** Parado de propósito, vigiando um ângulo. */
+  get holding() { return this.w.time < this.holdUntil; }
 
   private rnd = (a: number, b: number) => a + (b - a) * this.w.rng();
 
@@ -94,16 +101,33 @@ export class Bot {
 
   private roam() {
     const { w, me } = this, dirX = me.team === 0 ? 1 : -1;
+    // Agressivos escolhem destinos no lado inimigo; cautelosos ficam no próprio lado
+    const push = lerp(-0.6, 0.9, this.temper);
     let best: V3 | null = null, bs = -Infinity;
     for (const q of w.map.pois) {
       const d = dist2D(q, me.pos);
       if (d < 9) continue;
-      let v = this.rnd(0, 26) - d * 0.35 + q.x * dirX * 0.15 + (q.y > 1 ? 6 : 0);
+      let v = this.rnd(0, 26) - d * 0.35 + q.x * dirX * push + (q.y > 1 ? 6 : 0);
       // Andar em grupo: prefere destinos perto de aliados
       for (const o of w.players) if (o !== me && o.alive && o.team === me.team && dist2D(o.pos, q) < 12) v += 3;
       if (v > bs) { bs = v; best = q; }
     }
     if (best) this.setGoal(best);
+    this.slow = w.rng() < 0.7 - this.temper * 1.2;
+  }
+
+  /** Para por um tempo olhando para `at` ou, sem alvo, para o ponto visível mais longe do lado inimigo. */
+  private hold(secs: number, at: V3 | null = null) {
+    const { w, me } = this, dirX = me.team === 0 ? 1 : -1, eye = eyeOf(me);
+    if (!at) {
+      let bs = -Infinity;
+      for (const q of w.map.pois) {
+        const d = dist2D(q, me.pos), s = d + (q.x - me.pos.x) * dirX + this.rnd(0, 12);
+        if (d > 5 && s > bs && clearLine(w.map.boxes, eye, { x: q.x, y: q.y + 1.4, z: q.z })) { bs = s; at = q; }
+      }
+    }
+    if (!at) return;
+    this.holdYaw = Math.atan2(-(at.x - me.pos.x), -(at.z - me.pos.z)); this.holdUntil = w.time + secs; this.goal = null;
   }
 
   private findCover(from: V3): boolean {
@@ -126,15 +150,17 @@ export class Bot {
       return c;
     }
     if (!this.wasAlive) {
-      this.wasAlive = true; this.yaw = me.yaw; this.pitch = 0; this.target = null; this.visible = false; this.lastSeen = null; this.goal = null; this.retreatUntil = -1; this.stuckT = 0;
+      this.wasAlive = true; this.yaw = me.yaw; this.pitch = 0; this.target = null; this.visible = false; this.lastSeen = null; this.goal = null; this.retreatUntil = -1; this.stuckT = 0; this.holdUntil = -1; this.slow = false; this.temper = rollTemper(me.cls, w.rng);
       this.lastHp = me.hp;
     }
     if ((this.senseT -= dt) <= 0) { this.senseT = 0.1; this.sense(); }
 
     const t = this.target, def = w.weapon(me), primary = w.weaponId(me, 0), now = w.time;
     // Recuar ferido, uma decisão por dano recebido
-    if (me.hp < this.lastHp && me.hp < skill.retreatHp && this.lastSeen && now > this.retreatUntil && w.rng() < skill.retreatChance)
-      if (this.findCover(this.lastSeen)) this.retreatUntil = now + 3;
+    if (me.hp < this.lastHp && me.hp < skill.retreatHp + (0.5 - this.temper) * 40 && this.lastSeen && now > this.retreatUntil && w.rng() < skill.retreatChance)
+      if (this.findCover(this.lastSeen)) { this.retreatUntil = now + 3; this.holdUntil = -1; }
+    // Levar tiro sem ver de onde: parar ali é morrer
+    if (me.hp < this.lastHp && !this.visible) this.holdUntil = -1;
     this.lastHp = me.hp;
     const retreating = now < this.retreatUntil;
 
@@ -157,7 +183,7 @@ export class Bot {
 
       // Movimento de combate conforme a arma
       if ((this.strafeT -= dt) <= 0) { this.strafeT = this.rnd(0.35, 0.95); this.strafe = [-1, 0, 1][Math.floor(w.rng() * 3)]; }
-      const ideal = primary === 'shotgun' ? 5 : primary === 'smg' ? 9 : primary === 'sniper' ? 30 : 17;
+      const ideal = (primary === 'shotgun' ? 5 : primary === 'smg' ? 9 : primary === 'sniper' ? 30 : 17) * lerp(1.3, 0.7, this.temper);
       if (!retreating) {
         const f = d > ideal * 1.4 && primary !== 'sniper' ? 1 : d < ideal * 0.3 && primary !== 'shotgun' ? -0.6 : 0;
         c.forward = f; c.right = this.strafe;
@@ -185,16 +211,27 @@ export class Bot {
       if (me.slot !== 0 && me.switchT <= 0) c.slot = 0;
       if (me.slot === 0 && me.mag[0] < def.mag * 0.55 && now - this.lastSeenT > 1.2) c.reload = true;
       if (!retreating && this.lastSeen && now - this.lastSeenT < 6 && !this.urgent && (!this.goal || dist2D(this.goal, this.lastSeen) > 4)) {
-        if (!this.setGoal(this.lastSeen)) this.lastSeen = null;
+        // Perdeu o inimigo de vista: agressivos perseguem, cautelosos esperam ele reaparecer
+        if (this.chaseFor !== this.lastSeen) {
+          this.chaseFor = this.lastSeen;
+          if (w.rng() > 0.25 + this.temper * 1.1) this.hold(this.rnd(2, 5), this.lastSeen);
+        }
+        if (!this.holding && !this.setGoal(this.lastSeen)) this.lastSeen = null;
       }
-      if (!this.goal && !retreating) this.roam();
+      if (this.holding) {
+        if ((this.lookT -= dt) <= 0) { this.lookT = this.rnd(0.9, 2.2); this.lookOff = this.rnd(-0.35, 0.35); }
+        wantYaw = this.holdYaw + this.lookOff; turn = 2.5;
+        c.aim = primary === 'sniper' && me.slot === 0; c.crouch = this.temper < 0.3;
+      } else if (!this.goal && !retreating) this.roam();
     }
 
     // Seguir o caminho
     if (this.goal && (!fighting || retreating)) {
       while (this.pathI < this.path.length && dist2D(this.path[this.pathI], me.pos) < 0.6) this.pathI++;
       if (this.pathI >= this.path.length) {
+        const calm = !this.urgent && !retreating;
         this.goal = null; this.urgent = false;
+        if (calm && w.rng() < 1.05 - this.temper) this.hold(this.rnd(1.5, 3) + (1 - this.temper) * this.rnd(1, 6));
         if (this.lastSeen && dist2D(this.lastSeen, me.pos) < 4) this.lastSeen = null;
       } else {
         // Cortar caminho em linha reta, checado poucas vezes por segundo
@@ -213,6 +250,7 @@ export class Bot {
           wantYaw = alerted ? Math.atan2(-(alerted.x - me.pos.x), -(alerted.z - me.pos.z)) : Math.atan2(-(far.x - me.pos.x), -(far.z - me.pos.z)) + this.lookOff;
           wantPitch = clamp((far.y - me.pos.y) * 0.08, -0.3, 0.3);
           turn = alerted ? 5.5 : 3.5;
+          c.walk = this.slow && !this.urgent;
         }
         // Destravar
         if ((this.stuckT += dt) > 0.8) {
